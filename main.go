@@ -14,11 +14,13 @@ import (
 	figlet "github.com/mbndr/figlet4go"
 )
 
+
 type Haber struct {
 	Baslik   string
 	Aciklama string
 	Tarih    string
 }
+
 
 type RSS struct {
 	Kanal Kanal `xml:"channel"`
@@ -29,79 +31,107 @@ type Kanal struct {
 }
 
 type Oge struct {
-	Baslik   string `xml:"title"`
-	Aciklama string `xml:"description"`
+	Baslik      string `xml:"title"`
+	Aciklama    string `xml:"description"`
 	YayinTarihi string `xml:"pubDate"`
 }
 
-func bannerYazdir() {
-	ascii := figlet.NewAsciiRender()
+func main() {
+	
+	siteler := map[string]struct {
+		SiteAdi string
+		URL     string
+	}{
+		"1": {
+			SiteAdi: "thehackernews",
+			URL:     "https://feeds.feedburner.com/TheHackersNews?format=xml",
+		},
+		"2": {
+			SiteAdi: "usom",
+			URL:     "https://www.usom.gov.tr/rss/tehdit.rss",
+		},
+		"3": {
+			SiteAdi: "hackernews",
+			URL:     "https://news.ycombinator.com/rss",
+		},
+	}
 
-	renderYazi, hata := ascii.Render("YAVUZLAR")
-	if hata != nil {
-		fmt.Println("Yazi olusturulamadi.")
+	
+	argumanlar := os.Args[1:]
+
+	
+	if len(argumanlar) == 0 {
+		bannerYazdir()
+		kullanimKilavuzunuGoster()
 		return
 	}
 
-	color.Cyan(renderYazi)
-	color.Yellow("CLI WEB SCRAPER TOOL")
-	fmt.Println()
-}
+	secim := argumanlar[0]
+	site, bulunduMu := siteler[secim]
 
-func menuyuGoster() {
-	bannerYazdir()
-
-	color.Green("===================================")
-	color.Green("Kullanim:")
-	color.White("  -1              The Hacker News verilerini cek")
-	color.White("  -2              USOM verilerini cek")
-	color.White("  -3              Hacker News verilerini cek")
-	color.White("  -4              cikis")
-	color.White("  -date           tarih bilgisini gizle")
-	color.White("  -description    aciklama bilgisini gizle")
-	fmt.Println()
-
-	color.Green("Ornekler:")
-	color.White("  -1")
-	color.White("  -2 -date")
-	color.White("  -3 -description")
-	color.White("  -1 -date -description")
-	color.Green("===================================")
-	fmt.Print("Seciminizi girin: ")
-}
-
-func metniTemizle(metin string) string {
-	metin = strings.ReplaceAll(metin, "\n", " ")
-	metin = strings.ReplaceAll(metin, "\r", " ")
-	metin = strings.ReplaceAll(metin, "\t", " ")
-	metin = strings.TrimSpace(metin)
-
-	alanlar := strings.Fields(metin)
-	return strings.Join(alanlar, " ")
-}
-
-func rssVerisiniCek(url string) ([]Haber, error) {//verilen urlden rss verisini çekip lsitesine donusturduk..
-	istemci := &http.Client{
-		Timeout: 15 * time.Second,
+	if !bulunduMu {
+		color.Red("Hata: Gecersiz secim '%s'. Lutfen 1, 2 veya 3 kullanin.", secim)
+		return
 	}
 
+	
+	tarihGizle, aciklamaGizle := filtreKontrol(argumanlar[1:])
+
+	color.Yellow("\n[%s] verileri cekiliyor...\n", strings.ToUpper(site.SiteAdi))
+
+	
+	haberListesi, hata := rssVerisiniCek(site.URL)
+	if hata != nil {
+		color.Red("Hata olustu: %v", hata)
+		return
+	}
+
+	
+	haberleriYazdir(haberListesi, tarihGizle, aciklamaGizle)
+	hata = dosyayaKaydet(site.SiteAdi, haberListesi, tarihGizle, aciklamaGizle)
+	if hata != nil {
+		color.Red("Dosya kayit hatasi: %v", hata)
+	}
+}
+
+
+
+func bannerYazdir() {
+	ascii := figlet.NewAsciiRender()
+	renderYazi, _ := ascii.Render("YAVUZLAR")
+	color.Cyan(renderYazi)
+	color.Yellow("CLI WEB SCRAPER TOOL v2.0")
+	fmt.Println()
+}
+
+func kullanimKilavuzunuGoster() {
+	color.Green("Kullanim Şekli:")
+	fmt.Println("  go run main.go [site_no] [parametreler]")
+	fmt.Println("\nSite Numaralari:")
+	fmt.Println("  1 - The Hacker News")
+	fmt.Println("  2 - USOM")
+	fmt.Println("  3 - Hacker News")
+	fmt.Println("\nParametreler:")
+	fmt.Println("  -date         : Tarih bilgisini gizler")
+	fmt.Println("  -description  : Aciklama bilgisini gizler")
+	fmt.Println("\nOrnek:")
+	color.White("  go run main.go 1 -date")
+}
+
+func rssVerisiniCek(url string) ([]Haber, error) {
+	istemci := &http.Client{Timeout: 15 * time.Second}
 	istek, hata := http.NewRequest("GET", url, nil)
 	if hata != nil {
 		return nil, hata
 	}
 
-	istek.Header.Set("User-Agent", "Mozilla/5.0 (compatible; GoScraper/1.0)")
-	istek.Header.Set("Accept", "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8")
+	istek.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) GoScraper/2.0")
 
 	yanit, hata := istemci.Do(istek)
 	if hata != nil {
 		return nil, hata
 	}
 	defer yanit.Body.Close()
-
-	if yanit.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("istek basarisiz oldu, status code: %d", yanit.StatusCode)
-	}
 
 	var rss RSS
 	hata = xml.NewDecoder(yanit.Body).Decode(&rss)
@@ -110,160 +140,71 @@ func rssVerisiniCek(url string) ([]Haber, error) {//verilen urlden rss verisini 
 	}
 
 	var haberListesi []Haber
-
 	for _, oge := range rss.Kanal.Ogeler {
-		haber := Haber{
+		haberListesi = append(haberListesi, Haber{
 			Baslik:   metniTemizle(oge.Baslik),
 			Aciklama: metniTemizle(oge.Aciklama),
 			Tarih:    metniTemizle(oge.YayinTarihi),
-		}
-		haberListesi = append(haberListesi, haber)
+		})
 	}
-
 	return haberListesi, nil
 }
 
 func haberleriYazdir(haberListesi []Haber, tarihGizle bool, aciklamaGizle bool) {
-	if len(haberListesi) == 0 {
-		color.Red("Hic veri bulunamadi.")
-		return
-	}
-
 	for i, haber := range haberListesi {
 		color.Blue("%d. Haber", i+1)
 		color.Cyan("Baslik: %s", haber.Baslik)
-
 		if !aciklamaGizle {
-			color.White("Aciklama: %s", haber.Aciklama)
+			fmt.Printf("Aciklama: %s\n", haber.Aciklama)
 		}
-
 		if !tarihGizle {
 			color.Magenta("Tarih: %s", haber.Tarih)
 		}
-
-		color.Green("------------------------------------------------------------")
+		fmt.Println("------------------------------------------------------------")
 	}
 }
 
 func dosyayaKaydet(siteAdi string, haberListesi []Haber, tarihGizle bool, aciklamaGizle bool) error {
-	hata := os.MkdirAll("output", os.ModePerm)
-	if hata != nil {
-		return hata
-	}
-
-	zamanDamgasi := time.Now().Format("2006-01-02_15-04-05")
-	dosyaAdi := fmt.Sprintf("%s_%s.txt", siteAdi, zamanDamgasi)
-	dosyaYolu := filepath.Join("output", dosyaAdi)
-
-	dosya, hata := os.Create(dosyaYolu)//kyıt için txt dosyası oluşturduk
+	_ = os.MkdirAll("output", os.ModePerm)
+	dosyaYolu := filepath.Join("output", fmt.Sprintf("%s_%s.txt", siteAdi, time.Now().Format("2006-01-02_15-04-05")))
+	
+	dosya, hata := os.Create(dosyaYolu)
 	if hata != nil {
 		return hata
 	}
 	defer dosya.Close()
 
+	yazici := bufio.NewWriter(dosya)
 	for i, haber := range haberListesi {
-		_, _ = fmt.Fprintf(dosya, "%d. Haber\n", i+1)
-		_, _ = fmt.Fprintf(dosya, "Baslik: %s\n", haber.Baslik)
-
+		fmt.Fprintf(yazici, "%d. Haber\nBaslik: %s\n", i+1, haber.Baslik)
 		if !aciklamaGizle {
-			_, _ = fmt.Fprintf(dosya, "Aciklama: %s\n", haber.Aciklama)
+			fmt.Fprintf(yazici, "Aciklama: %s\n", haber.Aciklama)
 		}
-
 		if !tarihGizle {
-			_, _ = fmt.Fprintf(dosya, "Tarih: %s\n", haber.Tarih)
+			fmt.Fprintf(yazici, "Tarih: %s\n", haber.Tarih)
 		}
-
-		_, _ = fmt.Fprintln(dosya, "------------------------------------------------------------")
+		fmt.Fprintln(yazici, "------------------------------------------------------------")
 	}
-
-	color.Green("\nVeriler dosyaya kaydedildi: %s", dosyaYolu)
+	yazici.Flush()
+	color.Green("\n[Basarili] Veriler kaydedildi: %s", dosyaYolu)
 	return nil
 }
 
 func filtreKontrol(parcalar []string) (bool, bool) {
-	tarihGizle := false
-	aciklamaGizle := false
-
-	for _, parca := range parcalar {
-		if parca == "-date" {
-			tarihGizle = true
+	tarih := false
+	desc := false
+	for _, p := range parcalar {
+		if p == "-date" {
+			tarih = true
 		}
-		if parca == "-description" {
-			aciklamaGizle = true
+		if p == "-description" {
+			desc = true
 		}
 	}
-
-	return tarihGizle, aciklamaGizle
+	return tarih, desc
 }
 
-func main() {
-	siteler := map[string]struct {
-		SiteAdi string
-		URL     string
-	}{
-		"-1": {
-			SiteAdi: "thehackernews",
-			URL:     "https://feeds.feedburner.com/TheHackersNews?format=xml",
-		},
-		"-2": {
-			SiteAdi: "usom",
-			URL:     "https://www.usom.gov.tr/rss/tehdit.rss",
-		},
-		"-3": {
-			SiteAdi: "hackernews",
-			URL:     "https://news.ycombinator.com/rss",
-		},
-	}
-
-	okuyucu := bufio.NewReader(os.Stdin)
-
-	for {
-		menuyuGoster()
-
-		giris, hata := okuyucu.ReadString('\n')
-		if hata != nil {
-			color.Red("Giris okunurken hata olustu: %v", hata)
-			continue
-		}
-
-		giris = strings.TrimSpace(giris)
-
-		if giris == "" {
-			color.Red("Lutfen bir secim gir.")
-			continue
-		}
-
-		parcalar := strings.Fields(giris)
-		secim := parcalar[0]
-
-		if secim == "-4" {
-			color.Red("Programdan cikiliyor...")
-			break
-		}
-
-		site, bulunduMu := siteler[secim]
-		if !bulunduMu {
-			color.Red("Gecersiz secim yaptin.")
-			continue
-		}
-
-		tarihGizle, aciklamaGizle := filtreKontrol(parcalar[1:])
-
-		color.Yellow("\n%s verileri cekiliyor...\n", site.SiteAdi)
-
-		haberListesi, hata := rssVerisiniCek(site.URL)//burda da mevcut sitenin rss verisni çekiyorz
-		if hata != nil {
-			color.Red("Hata: %v", hata)
-			continue
-		}
-
-		haberleriYazdir(haberListesi, tarihGizle, aciklamaGizle)
-
-		hata = dosyayaKaydet(site.SiteAdi, haberListesi, tarihGizle, aciklamaGizle)//haberleri txt dosyasına burda yzdırıyoruz
-		if hata != nil {
-			color.Red("Dosyaya kaydetme hatasi: %v", hata)
-		}
-
-		fmt.Println()
-	}
+func metniTemizle(metin string) string {
+	metin = strings.ReplaceAll(metin, "\n", " ")
+	return strings.Join(strings.Fields(metin), " ")
 }
